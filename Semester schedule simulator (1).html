@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Semester schedule simulator</title>
+<meta name="claude:search" content="A course registration simulator and timetable planner. Import a class list from a Banner registration system, search sections, see them on a weekly grid, catch time clashes and run a practice registration.">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f6;--card:#fff;--ink:#132238;--mute:#5b6b80;--line:#ccd6e2;--acc:#1d4e89;--on:#fff;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0f1826;--card:#172337;--ink:#e6edf6;--mute:#9aaac0;--line:#2c3c55;--acc:#8cbcf2;--on:#0f1826;--bad:#ff8a80}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1826;--card:#172337;--ink:#e6edf6;--mute:#9aaac0;--line:#2c3c55;--acc:#8cbcf2;--on:#0f1826;--bad:#ff8a80}
+*{box-sizing:border-box}
+body{margin:0;padding:16px;background:var(--bg);color:var(--ink);font:14px/1.45 Archivo,system-ui,sans-serif}
+h1{margin:0 0 4px;font-size:26px;font-weight:800}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+button{cursor:pointer}button.main{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:16px}
+@media(max-width:760px){.cols{grid-template-columns:1fr}}
+#list{max-height:560px;overflow:auto}
+.c{background:var(--card);border-bottom:1px solid var(--line);padding:8px;display:flex;gap:8px;justify-content:space-between}
+small{color:var(--mute)}
+.wrap{overflow-x:auto;background:var(--card)}
+#grid{display:grid;grid-template-columns:46px repeat(6,minmax(84px,1fr));min-width:560px}
+.day{position:relative;border-left:1px solid var(--line);height:780px;background:repeating-linear-gradient(var(--line) 0 1px,transparent 1px 60px)}
+.hd{text-align:center;font-weight:600;padding:6px}
+.ev{position:absolute;left:2px;right:2px;overflow:hidden;border-radius:4px;padding:3px 5px;font-size:12px;color:#132238;border:0;text-align:left}
+.ev.clash{outline:3px solid var(--bad);left:14px}
+#msg{white-space:pre-line;font-weight:600}
+textarea{width:100%;height:110px;font:12px monospace}
+#stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin:10px 0}
+.st{background:var(--card);border-radius:8px;padding:10px 12px}.st b{display:block;font-size:22px}
+progress{width:100%;height:8px;accent-color:var(--acc)}
+.c{border-left:6px solid transparent;margin-bottom:6px;border-radius:6px}
+.tag{display:inline-block;border:1px solid currentColor;border-radius:99px;padding:0 7px;font-size:12px;margin:2px 4px 0 0}
+.bad{color:var(--bad);font-weight:600}
+.hd small{display:block;font-weight:400}
+</style></head><body>
+<h1>Semester schedule simulator</h1>
+<div id="src"></div>
+<details><summary>Import your university’s real class list</summary>
+<p>1. Open the class search page in your browser and pick a term.<br>2. Open developer tools (F12), go to Console, paste the script below and press Enter. It only reads the class list and saves it as <b>courses.json</b>.<br>3. Choose that file here.</p>
+<textarea id="code" readonly></textarea>
+<div class="bar"><button id="copy">Copy script</button><input type="file" id="file" accept=".json"></div>
+</details>
+<div class="bar">
+<select id="plan" aria-label="Plan"><option>Plan A</option><option>Plan B</option><option>Plan C</option></select>
+<span id="sum"></span>
+<label>Credit limit <input id="max" type="number" value="30" style="width:70px"></label>
+<button class="main" id="reg">Simulate registration</button>
+</div>
+<div id="stats"></div>
+<div id="msg" role="status"></div>
+<div class="cols">
+<div><input id="q" placeholder="Search code, title, instructor or CRN" style="width:100%"><div id="list"></div></div>
+<div><div class="wrap"><div id="grid"></div></div><small>Click a class on the grid to remove it.</small><div id="other"></div></div>
+</div>
+<script>
+const SCRIPT=`(async()=>{
+const b='/StudentRegistrationSsb/ssb';
+const get=async u=>(await fetch(b+u)).json();
+const terms=await get('/classSearch/getTerms?searchTerm=&offset=1&max=10');
+const term=prompt('Type a term code:\\n'+terms.map(t=>t.code+'  '+t.description).join('\\n'),terms[0].code);
+if(!term)return;
+const tok=document.querySelector('meta[name="synchronizerToken"]');
+const h={'Content-Type':'application/x-www-form-urlencoded'};
+if(tok)h['X-Synchronizer-Token']=tok.content;
+await fetch(b+'/classSearch/resetDataForm',{method:'POST',headers:h});
+await fetch(b+'/term/search?mode=search',{method:'POST',headers:h,body:'term='+term});
+let all=[],total=1;
+while(all.length<total){
+const r=await get('/searchResults/searchResults?txt_term='+term+'&pageOffset='+all.length+'&pageMaxSize=500');
+if(!r.data||!r.data.length)break;
+all=all.concat(r.data);total=r.totalCount;}
+if(!all.length)return alert('No classes came back. Run a search on the page once, then retry.');
+const a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([JSON.stringify(all)],{type:'application/json'}));
+a.download='courses.json';a.click();})();`;
+const D=['monday','tuesday','wednesday','thursday','friday','saturday'];
+const $=id=>document.getElementById(id);
+const m=t=>+t.slice(0,2)*60+ +t.slice(2);
+const dec=s=>new DOMParser().parseFromString(s||'','text/html').body.textContent;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+function norm(r){return r.map(x=>({crn:String(x.courseReferenceNumber),code:x.subject+' '+x.courseNumber,sec:x.sequenceNumber,title:dec(x.courseTitle),cr:+(x.creditHours??x.creditHourLow??0),seats:x.seatsAvailable,who:(x.faculty||[]).map(f=>dec(f.displayName)).join(', '),
+times:(x.meetingsFaculty||[]).map(f=>f.meetingTime).filter(t=>t&&t.beginTime&&t.endTime).map(t=>({d:D.map((d,i)=>t[d]?i:-1).filter(i=>i>=0),s:m(t.beginTime),e:m(t.endTime),room:[t.building,t.room].filter(Boolean).join(' ')}))}))}
+const S=(crn,code,title,d,s,e,seats,sec='1')=>({crn,code,sec,title,cr:6,seats,who:'Sample instructor',times:[{d,s,e,room:'Room '+crn.slice(2)}]});
+let courses=[S('10001','DEMO 101','Sample programming',[0,2],540,630,8),S('10002','DEMO 101','Sample programming',[1,3],660,750,0,'2'),S('10003','DEMO 201','Sample calculus',[0,2],600,690,12),S('10004','DEMO 230','Sample economics',[1,3],840,930,3),S('10005','DEMO 310','Sample writing',[4],600,780,20)];
+let real=false,plans={'Plan A':[],'Plan B':[],'Plan C':[]};
+try{const v=JSON.parse(localStorage.getItem('sim'));if(v){plans=v.plans;if(v.courses){courses=v.courses;real=true}}}catch(e){}
+const col=i=>`hsl(${(i*67+205)%360} 70% 82%)`;
+const save=()=>{try{localStorage.setItem('sim',JSON.stringify({plans,courses:real?courses:null}))}catch(e){$('msg').textContent='This browser could not save your plans. Keep this tab open.'}};
+const picked=()=>plans[$('plan').value].map(c=>courses.find(x=>x.crn===c)).filter(Boolean);
+const hit=(a,b)=>a.times.some(x=>b.times.some(y=>x.s<y.e&&y.s<x.e&&x.d.some(d=>y.d.includes(d))));
+const fmt=n=>String(n/60|0).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+function draw(){
+const p=picked(),q=$('q').value.toLowerCase();
+$('src').innerHTML=real?'<small>Using your imported class list. Seat counts are from the time of import.</small>':'<b>Showing made-up sample classes. Import your list to plan with real ones.</b>';
+const found=courses.filter(c=>(c.code+' '+c.title+' '+c.who+' '+c.crn).toLowerCase().includes(q));
+$('list').innerHTML=found.slice(0,100).map(c=>{const on=p.includes(c);return `<div class="c" style="${on?'border-left-color:'+col(p.indexOf(c)):''}"><div><b>${esc(c.code)}</b> §${esc(c.sec)} ${esc(c.title)}<br><small>CRN ${esc(c.crn)}, ${c.cr} credits. ${esc(c.who)}<br><span class="tag${c.seats<=0&&c.seats!=null?' bad':''}">${c.seats==null?'Seats unknown':c.seats<=0?'Full':c.seats+' seats left'}</span><br>${c.times.map(t=>t.d.map(i=>D[i].slice(0,3)).join(' ')+' '+fmt(t.s)+'–'+fmt(t.e)).join('; ')||'No set time'}${!on&&p.some(o=>hit(o,c))?' <span class="tag bad">Clashes with your plan</span>':''}</small></div><button data-c="${esc(c.crn)}">${on?'Remove':'Add'}</button></div>`}).join('')+(found.length>100?'<small>Showing 100. Search to narrow the list.</small>':'')||'No classes match.';
+const all=p.flatMap(c=>c.times);
+const lo=Math.min(480,...all.map(t=>t.s/60|0).map(h=>h*60)),hi=Math.max(1260,...all.map(t=>t.e)),H=(hi-lo);
+const load=D.map((_,d)=>{const s=all.filter(t=>t.d.includes(d)).sort((a,b)=>a.s-b.s);let busy=0,gap=0,end=null;s.forEach(t=>{if(end!==null)gap+=Math.max(0,t.s-end);busy+=Math.max(0,t.e-Math.max(t.s,end??0));end=Math.max(end??0,t.e)});return{busy,gap,n:s.length}});
+const hrs=n=>+(n/60).toFixed(1)+' h';
+const cr=p.reduce((a,c)=>a+c.cr,0),max=+$('max').value,clash=p.reduce((n,a,i)=>n+p.slice(i+1).filter(b=>hit(a,b)).length,0),used=load.filter(x=>x.n).length;
+$('stats').innerHTML=`<div class="st">Credits<b class="${cr>max?'bad':''}">${cr} of ${max}</b><progress value="${cr}" max="${max||1}"></progress></div><div class="st">Time clashes<b class="${clash?'bad':''}">${clash||'None'}</b></div><div class="st">Days with classes<b>${used}</b></div><div class="st">In class per week<b>${hrs(load.reduce((a,x)=>a+x.busy,0))}</b></div><div class="st">Waiting between classes<b>${hrs(load.reduce((a,x)=>a+x.gap,0))}</b></div>`;
+let g='<div></div>'+D.map((d,i)=>`<div class="hd">${d[0].toUpperCase()+d.slice(1,3)}<small>${load[i].n?hrs(load[i].busy):'Free'}</small></div>`).join('');
+g+=`<div style="position:relative;height:${H}px">`;for(let t=lo;t<hi;t+=60)g+=`<small style="position:absolute;top:${t-lo}px">${fmt(t)}</small>`;g+='</div>';
+D.forEach((_,d)=>{g+=`<div class="day" style="height:${H}px">`;p.forEach((c,i)=>c.times.forEach(t=>{if(t.d.includes(d))g+=`<button class="ev${p.slice(0,i).some(o=>hit(o,c))?' clash':''}" data-c="${esc(c.crn)}" style="top:${t.s-lo}px;height:${t.e-t.s}px;background:${col(i)}"><b>${p.slice(0,i).some(o=>hit(o,c))?'⚠ ':''}${esc(c.code)}</b><br>${esc(c.title)}<br>${fmt(t.s)}–${fmt(t.e)}<br>${esc(t.room)}</button>`}));g+='</div>'});
+$('grid').innerHTML=g;
+$('other').innerHTML=p.filter(c=>!c.times.length).map(c=>`<button data-c="${esc(c.crn)}">${esc(c.code)} (no set time) ×</button>`).join('');
+$('sum').textContent=p.length+' classes';
+}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-c]');if(!b)return;const l=plans[$('plan').value],i=l.indexOf(b.dataset.c);i<0?l.push(b.dataset.c):l.splice(i,1);$('msg').textContent='';save();draw()});
+$('reg').onclick=()=>{const p=picked(),er=[];p.forEach((a,i)=>{if(a.seats!=null&&a.seats<=0)er.push(a.code+': section is full');p.slice(i+1).forEach(b=>{if(hit(a,b))er.push(a.code+' and '+b.code+': time clash');if(a.code===b.code&&a.sec!==b.sec)er.push(a.code+': two sections picked (ignore if one is a lab)')})});const cr=p.reduce((a,c)=>a+c.cr,0);if(cr>+$('max').value)er.push('Over your credit limit: '+cr);$('msg').textContent=!p.length?'Add a class first.':er.length?'Check before registering:\n'+er.join('\n'):'Practice registration passed. CRNs to enter: '+p.map(c=>c.crn).join(', ')};
+$('file').onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());const c=norm(j.data||j);if(!c.length||!j)throw 0;courses=c;real=true;for(const k in plans)plans[k]=[];$('msg').textContent='Imported '+c.length+' sections.';save();draw()}catch(x){$('msg').textContent='That file is not a class list. Choose the courses.json the script saved.'}};
+$('code').value=SCRIPT;
+$('copy').onclick=()=>navigator.clipboard.writeText(SCRIPT).then(()=>$('copy').textContent='Copied',()=>$('code').select());
+$('q').oninput=$('max').oninput=$('plan').onchange=()=>{$('msg').textContent='';draw()};
+draw();
+</script></body></html>
